@@ -101,8 +101,16 @@ class OllamaEmbedder(Embedder):
 
     def _embed_raw(self, texts):
         res = []
-        for i in range(0, len(texts), 32):
-            r = self.client.embeddings.create(model=self.model, input=texts[i:i + 32])
+        batch = int(os.environ.get("SOCRAG_EMBED_BATCH", "8"))  # small batches: local runners can crash on big ones
+        for i in range(0, len(texts), batch):
+            for attempt in range(6):  # the Ollama embedding runner occasionally drops; wait and retry
+                try:
+                    r = self.client.embeddings.create(model=self.model, input=texts[i:i + batch])
+                    break
+                except Exception:
+                    if attempt == 5:
+                        raise
+                    time.sleep(5 * (attempt + 1))
             res.extend(d.embedding for d in r.data)
         return np.array(res, dtype="float32")
 
