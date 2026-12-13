@@ -28,6 +28,14 @@ def make_client():
     return openai.OpenAI()
 
 
+def _atomic_write(path, writer, mode):
+    """Write to a temp file then rename, so an interrupted run never leaves a half-written cache file."""
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, mode, **({"encoding": "utf-8"} if "b" not in mode else {})) as fh:
+        writer(fh)
+    os.replace(tmp, path)
+
+
 def _h(*parts: str) -> str:
     return hashlib.sha256("\x00".join(parts).encode()).hexdigest()
 
@@ -50,16 +58,16 @@ class Embedder:
         todo = []
         for i, t in enumerate(texts):
             f = self._dir / (_h(t) + ".npy")
-            if f.exists():
+            try:
                 out[i] = np.load(f)
-            else:
+            except Exception:  # missing or corrupt (e.g. interrupted write) -> recompute
                 todo.append(i)
         if todo:
             vecs = self._embed_raw([texts[i] for i in todo])
             vecs = vecs / np.maximum(np.linalg.norm(vecs, axis=1, keepdims=True), 1e-12)
             for i, v in zip(todo, vecs):
                 v = v.astype("float32")
-                np.save(self._dir / (_h(texts[i]) + ".npy"), v)
+                _atomic_write(self._dir / (_h(texts[i]) + ".npy"), lambda fh, v=v: np.save(fh, v), "wb")
                 out[i] = v
         return np.stack(out).astype("float32")
 
@@ -149,7 +157,10 @@ class LLM:
     def chat(self, prompt: str, cache: bool = True) -> str:
         f = self._dir / (_h(self.model, prompt) + ".json")
         if cache and f.exists():
-            return json.loads(f.read_text())["answer"]
+            try:
+                return json.loads(f.read_text(encoding="utf-8"))["answer"]
+            except (ValueError, KeyError):
+                pass  # corrupt/empty cache file (e.g. power loss mid-write) -> regenerate
         ans = None
         for attempt in range(4):  # retry transient failures (local servers can drop requests under load)
             try:
@@ -165,7 +176,7 @@ class LLM:
             time.sleep(2 * (attempt + 1))
         ans = ans or ""
         if cache:
-            f.write_text(json.dumps({"prompt": prompt, "answer": ans}))
+            _atomic_write(f, lambda fh: fh.write(json.dumps({"prompt": prompt, "answer": ans})), "w")
         return ans
 
     def chat_many(self, prompts: list, workers: int = None) -> list:
