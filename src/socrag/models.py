@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -22,7 +23,8 @@ def make_client():
     import openai
     base = os.environ.get("SOCRAG_BASE_URL")
     if base:
-        return openai.OpenAI(base_url=base, api_key=os.environ.get("SOCRAG_API_KEY", "ollama"))
+        # local servers are slow: long timeout + automatic retries
+        return openai.OpenAI(base_url=base, api_key=os.environ.get("SOCRAG_API_KEY", "ollama"), timeout=1800, max_retries=5)
     return openai.OpenAI()
 
 
@@ -148,14 +150,26 @@ class LLM:
         f = self._dir / (_h(self.model, prompt) + ".json")
         if cache and f.exists():
             return json.loads(f.read_text())["answer"]
-        r = self.client.chat.completions.create(
-            model=self.model, messages=[{"role": "user", "content": prompt}]
-        )
-        ans = r.choices[0].message.content
+        ans = None
+        for attempt in range(4):  # retry transient failures (local servers can drop requests under load)
+            try:
+                r = self.client.chat.completions.create(
+                    model=self.model, messages=[{"role": "user", "content": prompt}]
+                )
+                ans = r.choices[0].message.content
+                if ans:
+                    break
+            except Exception:
+                if attempt == 3:
+                    raise
+            time.sleep(2 * (attempt + 1))
+        ans = ans or ""
         if cache:
             f.write_text(json.dumps({"prompt": prompt, "answer": ans}))
         return ans
 
-    def chat_many(self, prompts: list, workers: int = 8) -> list:
+    def chat_many(self, prompts: list, workers: int = None) -> list:
+        if workers is None:  # a local Ollama server handles few parallel requests
+            workers = int(os.environ.get("SOCRAG_WORKERS", "2" if os.environ.get("SOCRAG_BASE_URL") else "8"))
         with ThreadPoolExecutor(workers) as ex:
             return list(ex.map(self.chat, prompts))
