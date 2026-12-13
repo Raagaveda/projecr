@@ -59,8 +59,11 @@ def extract_endpoints(openapi: str) -> list:
     return out
 
 
-def load_socbenchd(count: int = 5, root: Path = DATA / "socbenchd") -> list:
+def load_socbenchd(count: int = 5, root: Path = None) -> list:
     """Load the released SOCBench-D instances (5 instances x 11 domains x 10 queries)."""
+    # accept data/socbenchd/socbenchd_N (default) or data/socbenchd_N
+    if root is None:
+        root = DATA / "socbenchd" if (DATA / "socbenchd").exists() else DATA
     benchmarks = []
     for i in range(1, count + 1):
         inst = root / f"socbenchd_{i}"
