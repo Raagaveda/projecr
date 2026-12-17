@@ -1,0 +1,93 @@
+PRESENTATION SCRIPT - RAG for Service Discovery (replication)
+Each slide is about 30-45 seconds. Say it in your own words.
+
+======================================================================
+SLIDE 1: Title
+======================================================================
+"Our project is a replication of the paper 'Retrieval-Augmented Generation for Service Discovery' by Pesl, Mathew, Mecella and Aiello, published in IEEE Transactions on Services Computing in 2026. The paper compares ways of cutting up API specifications so an AI can find the right endpoints. We rebuilt the whole system and ran the experiments ourselves."
+
+(Fill in "Presented by" and "Course" on this slide.)
+
+======================================================================
+SLIDE 2: The problem
+======================================================================
+"Services describe their APIs in OpenAPI files. One service can have hundreds of endpoints, and a system can have thousands. An LLM can only read a limited amount of text, and every token costs money. Take the task 'get energy usage and set an alert'. We need to find the 3 right endpoints out of 500 without sending everything to the LLM."
+
+======================================================================
+SLIDE 3: The idea, RAG
+======================================================================
+"The solution is Retrieval-Augmented Generation. In preparation, done once, we split the OpenAPI specs into chunks, turn each chunk into a vector with an embedding model, and store the vectors in a FAISS database. For each question, we embed the question with the same model and fetch the top-k most similar chunks. Only those endpoints go into the LLM prompt, so there are fewer tokens and the cost is lower. The paper tests k equal to 5, 10 and 20."
+
+======================================================================
+SLIDE 4: Chunking strategies
+======================================================================
+"The main question is how to cut the specification. There are three groups.
+
+1. Whole-document and JSON: these cut the entire file into fixed token windows of 100, 150 or 200 tokens, with overlap 0 or 20. One chunk can hold parts of several endpoints.
+2. Endpoint-based, token: one chunk per endpoint. Variants remove examples, keep only relevant fields, or split the JSON.
+3. Endpoint-based, LLM: a summary has an LLM describe each endpoint, and a query has an LLM write a likely user question. CRAFT combines three views (summary, endpoint name, endpoint description) and keeps endpoints found in at least two.
+
+For the LLM strategies, the text that gets embedded comes from the LLM, but the chunk we return is still the original endpoint."
+
+======================================================================
+SLIDE 5: Benchmarks
+======================================================================
+"We use two benchmarks. SOCBench-D is generated. It covers 11 industry sectors, with 5 services of 10 endpoints each per sector, and 10 queries per sector. There are 5 instances, so 550 queries in total. LLM judges check the queries. RestBench is real-world: Spotify with 40 endpoints and 57 queries, and TMDB with 54 endpoints and 100 queries. Its queries are human-written and vague. Recall is the share of correct endpoints we found. Precision is the share of returned endpoints that are correct."
+
+======================================================================
+SLIDE 6: What we built
+======================================================================
+"We wrote the system from scratch in Python. We used the authors' public data and prompts, which are MIT licensed. The files are:
+- chunking.py: the chunking strategies.
+- index.py: the vector index and CRAFT retrieval.
+- agent.py: the Discovery Agent.
+- benchgen.py: the benchmark generator.
+- evaluate.py: runs the experiments.
+- analysis.py: Pareto front, stability and the Friedman test.
+- report.py: the HTML report.
+- models.py: free local models through Ollama.
+
+Eight automated tests pass. We use Ollama because we couldn't buy API keys."
+
+======================================================================
+SLIDE 7: Results as k changes
+======================================================================
+"Here are the SOCBench-D results: all 11 domains of instance 1, 110 queries, with llama3.2 and nomic-embed-text. As k goes from 5 to 20, recall rises from about 0.42 to 0.81, and precision falls from about 0.41 to 0.20. Returning more results finds more correct endpoints but adds more wrong ones. Whole-document chunking, the grey line, is far worse on recall."
+
+======================================================================
+SLIDE 8: Strategies at k=20
+======================================================================
+"At k=20, all the endpoint-based strategies, in teal, reach about 0.81 recall and 0.20 precision. They are within about 0.03 of each other. Whole-document chunks reach only 0.49 to 0.64. JSON 200 gets 0.80 recall, but each chunk holds several endpoints, so precision is lower at 0.15. This matches the paper. Endpoint-based chunking wins, and which one you pick matters little."
+
+======================================================================
+SLIDE 8b: RestBench
+======================================================================
+"RestBench shows the same pattern on real-world data. CRAFT is best at 0.825 recall and endpoint JSON is next at 0.814. Whole-document chunks reach only 0.14 to 0.19. Precision is low at k=20, about 0.10, because each query has only a few correct endpoints and we return 20. CRAFT precision by k is 0.227, 0.152 and 0.097. The Friedman test says 'not enough data', because RestBench has only two groups and we ran one instance."
+
+======================================================================
+SLIDE 9: Discovery Agent
+======================================================================
+"The Discovery Agent is an LLM with two tools: a summary search and an endpoint-details lookup. It splits the query into sub-tasks, searches, and filters the results. The paper reports that the agent raises precision but can lower recall. In ours, with a small 3B model, precision didn't improve: 0.192 against 0.194 for plain summary RAG. Our conclusion is that the agent needs a stronger reasoning model."
+
+======================================================================
+SLIDE 10: Conclusions
+======================================================================
+"RAG reduces the text sent to the LLM to a small set of chunks. The value of k matters most. Endpoint-based chunking reaches about 0.81 recall at k=20, against 0.49 to 0.66 for whole-document. Among endpoint-based strategies the differences are small, so choose the simplest. Our limitations are honest: a small local model instead of GPT-4o, only 1 of 5 SOCBench-D instances because of time and hardware, and an agent that needs a stronger model. Thank you, any questions?"
+
+======================================================================
+LIKELY QUESTIONS AND SHORT ANSWERS
+======================================================================
+Q: Why are your numbers different from the paper's?
+A: We used llama3.2 instead of GPT-4o, and ran one instance. The ranking of strategies matches.
+
+Q: Why is precision so low?
+A: At k=20 we return 20 endpoints but a query needs about 3 to 5. Precision falls as k rises, by design.
+
+Q: What is CRAFT?
+A: It retrieves with three views and keeps endpoints that appear in at least two. That makes it robust to a bad single embedding.
+
+Q: Why did endpoint_split_1024_0 and _20 give identical results?
+A: Every endpoint is under 1024 tokens, so no endpoint gets split and the overlap setting changes nothing.
+
+Q: Is the Friedman test result meaningful?
+A: On SOCBench-D it is significant, but that includes whole-document strategies. The paper's "no significant difference" applies only among endpoint-based strategies.
